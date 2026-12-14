@@ -7,6 +7,7 @@
 
 import { adminClient } from "@/lib/supabase"
 import type { BankProduct, BankCategory, ProductOverrides } from "@/lib/product-bank"
+import { LIBRARY_TAG } from "@/lib/library-pick"
 
 // ─────────────────────────────────────────────────────────────
 // Types
@@ -63,8 +64,11 @@ export async function getProducts(opts: {
   } else if (importTags.length > 0) {
     // All built-in + matching import tags
     query = query.or(`import_tag.is.null,import_tag.in.(${importTags.join(",")})`)
+  } else {
+    // No filter → everything, except products brought in from the product
+    // library: those only show on a site whose set was turned on.
+    query = query.not("tags", "cs", `{${LIBRARY_TAG}}`)
   }
-  // else: no filter → return everything
 
   const { data, error } = await query
   if (error) {
@@ -109,6 +113,8 @@ export async function getCategories(opts: {
     productQuery = productQuery.is("import_tag", null).in("category", enabledCategories)
   } else if (importTags.length > 0) {
     productQuery = productQuery.or(`import_tag.is.null,import_tag.in.(${importTags.join(",")})`)
+  } else {
+    productQuery = productQuery.not("tags", "cs", `{${LIBRARY_TAG}}`)
   }
 
   const { data: productRows, error: productErr } = await productQuery

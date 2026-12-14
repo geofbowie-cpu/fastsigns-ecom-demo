@@ -110,6 +110,12 @@ or removed instead of being a permanent flat composite.
   `app/sites/[slug]/(protected)/_popup/SitePopup.tsx` (trigger, frequency cap,
   embed injection, tracking), `app/master/(authed)/sites/[id]/edit/PopupEditor.tsx`
 - `app/api/master/rasterize/route.ts` — Sharp SVG→PNG rasterizer (SSRF-guarded)
+- Product library (Catalog Studio): `lib/library-pick.ts` (pure rules: which
+  Studio products a site may show, slugs, the row written; tested by
+  `npm test`), `lib/studio-library.ts` (signs in to Studio, reads
+  `/api/v2/library` + `/details`, reads photos), `lib/library-photo.ts`
+  (copies a photo, 1600 px WebP), `app/api/master/library/{search,bring-in,thumb}`,
+  `app/master/(authed)/import/{ImportTabs,LibraryPicker,CsvImport}.tsx`
 - Cart/PO flow: `app/sites/[slug]/(protected)/_cart/*` (CartProvider,
   AddToCartButton, CartButton), `.../cart/CartClient.tsx` (review + required
   contact form), `app/api/cart/submit/route.ts` (validates minimums + contact,
@@ -146,6 +152,15 @@ or removed instead of being a permanent flat composite.
   enforced client- and server-side.
 - **Logo placement editor** — drop shadow, centering grid + center buttons +
   snap, and editable/removable placements. SVG logos rasterized via Sharp.
+- **Product library** — `Master → Import → Product library` reads Catalog
+  Studio's library (repo `~/amznsigns-catalog`, RUKH is its source of truth)
+  as one Studio account (`STUDIO_URL`, `STUDIO_EMAIL`, `STUDIO_PASSWORD`) and
+  brings ticked products into a site's own set (`site-{slug}`, turned on for
+  the site) or a shared set. Offered: active with a SKU, and proposed with no
+  SKU whose `review_state` is `approved`. Each row carries tags `library`,
+  `studio:<studio id>` and the SKU (or `no-sku`); a second bring-in into the
+  same set updates that row (name, size, category, photo) and keeps price,
+  description and minimums. Nothing writes to Studio.
 - **Marketing popup** — opt-in per site (`tenants.popup.enabled`), edited in the
   edit form's "Popup" section. Two modes: `embed` (paste a HubSpot-style
   snippet, injected verbatim; `embedFramed` — default true — wraps it in our own
@@ -211,6 +226,16 @@ or removed instead of being a permanent flat composite.
 - **Two Vercel projects existed earlier** (`fastsigns-demos` and
   `fastsigns-ecom-demo`). The duplicate was deleted. Repo is linked to
   `fastsigns-demos`.
+
+- **Library products never show on a site that chose nothing.** A site with no
+  categories and no sets shows the whole bank; `getProducts`/`getCategories`
+  leave out rows tagged `library` there. A product belongs to ONE set
+  (`products.slug` is the key), so the same Studio product in two sets is two
+  rows (`chooseSlug`); never "move" a row between sets.
+- **The Studio account must be marketing** to see every approved no-SKU
+  product: Studio shows a rep only the approved ones on the Custom designs
+  shelf. Studio's `description` on a no-SKU product is the rep's note to
+  marketing, so a bring-in never copies it.
 
 ## When in doubt
 
