@@ -3,10 +3,21 @@
 // Master → Import → Product library. Search Catalog Studio's library (every
 // finished RUKH product, plus the approved products with no SKU yet), tick
 // the ones a site should show, and add them to one site or to a shared set.
+// A customer (the start of its SKUs: WAL, KNC…) narrows the list, and "Add
+// all" adds every product that matches, a few batches at a time.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
-import { BRING_IN_BATCH, cleanSetName, type LibraryPick } from "@/lib/library-pick"
+import {
+  ADD_ALL_LANES,
+  ADD_ALL_MAX,
+  BRING_IN_BATCH,
+  CUSTOMER_BRANDS,
+  addAllBatches,
+  cleanCustomer,
+  cleanSetName,
+  type LibraryPick,
+} from "@/lib/library-pick"
 
 export type PickerSite = { id: string; slug: string; name: string; status: "demo" | "live" }
 export type PickerCategory = { slug: string; name: string }
@@ -21,6 +32,10 @@ type Result = {
   photo?: "copied" | "none" | "failed"
   reason?: string
 }
+type BulkItem = { id: string; kind: "sku" | "no_sku"; name: string; photo: boolean }
+type Bulk =
+  | { phase: "counting"; found: number }
+  | { phase: "ready"; items: BulkItem[]; tooMany: boolean }
 
 const SHOWS: { id: Show; label: string }[] = [
   { id: "all", label: "All" },
@@ -28,9 +43,35 @@ const SHOWS: { id: Show; label: string }[] = [
   { id: "no_sku", label: "Approved, no SKU yet" },
 ]
 const MAX_CHOSEN = 200
+const NAMES_SHOWN = 20
 
 function titleCase(s: string): string {
   return s.replace(/(^|[\s-])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase())
+}
+
+const n = (x: number) => x.toLocaleString("en-US")
+const plural = (x: number, one: string, many = `${one}s`) => `${n(x)} ${x === 1 ? one : many}`
+
+/** "the first 20 names, and 5 more" */
+function someNames(names: string[]): string {
+  if (names.length <= NAMES_SHOWN) return names.join(", ")
+  return `${names.slice(0, NAMES_SHOWN).join(", ")}, and ${n(names.length - NAMES_SHOWN)} more`
+}
+
+/** One bring-in call: its results, or the reason it failed. */
+async function sendBatch(ids: string[], where: Record<string, string>): Promise<Result[] | string> {
+  try {
+    const res = await fetch("/api/master/library/bring-in", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids, ...where }),
+    })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) return json.error ?? "The products could not be added. Try again."
+    return ((json.results ?? []) as Result[]).filter(Boolean)
+  } catch {
+    return "The products could not be added. Check the connection and try again."
+  }
 }
 
 export default function LibraryPicker({
@@ -53,6 +94,7 @@ export default function LibraryPicker({
   const [category, setCategory] = useState("")
 
   const [q, setQ] = useState("")
+  const [customer, setCustomer] = useState("")
   const [show, setShow] = useState<Show>("all")
   const [items, setItems] = useState<Item[]>([])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -65,10 +107,21 @@ export default function LibraryPicker({
   const [results, setResults] = useState<Result[] | null>(null)
   const [runError, setRunError] = useState<string | null>(null)
   const [doneFor, setDoneFor] = useState<{ site: PickerSite | null; set: string } | null>(null)
+  const [resultNames, setResultNames] = useState<Map<string, string>>(new Map())
+  const [bulk, setBulk] = useState<Bulk | null>(null)
+  const [bulkError, setBulkError] = useState<string | null>(null)
+  const bulkRun = useRef(0)
+  const stopRef = useRef(false)
 
   const site = sites.find((s) => s.id === siteId) ?? null
   const destSet = dest === "site" ? (site ? `site-${site.slug}` : "") : cleanSetName(setInput)
   const latest = useRef(0)
+  const prefix = cleanCustomer(customer)
+  const customerName = prefix && Object.prototype.hasOwnProperty.call(CUSTOMER_BRANDS, prefix) ? CUSTOMER_BRANDS[prefix].name : null
+  const where: Record<string, string> = {
+    ...(dest === "site" ? { site_id: siteId } : { set: destSet }),
+    ...(category ? { category } : {}),
+  }
 
   const load = useCallback(
     async (cursor: string | null) => {
@@ -78,6 +131,7 @@ export default function LibraryPicker({
       try {
         const p = new URLSearchParams({ show })
         if (q.trim()) p.set("q", q.trim())
+        if (prefix) p.set("prefix", prefix)
         if (cursor) p.set("cursor", cursor)
         if (destSet) p.set("set", destSet)
         const res = await fetch(`/api/master/library/search?${p}`)
@@ -107,18 +161,28 @@ export default function LibraryPicker({
         }
       }
     },
-    [q, show, destSet],
+    [q, show, prefix, destSet],
   )
 
-  // Search as the words, the filter or the destination change (a short pause while typing).
+  // Search as the words, the customer, the filter or the destination change (a short pause while typing).
   useEffect(() => {
     if (!ready) return
     const t = setTimeout(() => load(null), 300)
     return () => clearTimeout(t)
   }, [ready, load])
 
+  // A count made for other words, customer or filter no longer holds.
+  useEffect(() => {
+    bulkRun.current++
+    setBulk(null)
+    setBulkError(null)
+  }, [q, show, prefix])
+
   const chosenList = useMemo(() => Array.from(chosen.values()), [chosen])
   const busy = run !== null
+  const matchLabel = prefix
+    ? `${prefix}${customerName ? ` (${customerName})` : ""} products${q.trim() ? ` matching \u201c${q.trim()}\u201d` : ""}`
+    : `products matching \u201c${q.trim()}\u201d`
 
   function toggle(item: Item) {
     setChosen((prev) => {
@@ -129,33 +193,40 @@ export default function LibraryPicker({
     })
   }
 
-  async function bringIn() {
-    if (!destSet || chosenList.length === 0 || busy) return
-    const ids = chosenList.map((x) => x.id)
+  /**
+   * Add products in batches: `oneByOne` batches in turn, then `sideBySide`
+   * batches `lanes` at a time. Stops at the first refusal, or when Stop is
+   * pressed (a batch already sent finishes).
+   */
+  async function runBatches(oneByOne: string[][], sideBySide: string[][], lanes: number, names: Map<string, string>) {
+    const total = [...oneByOne, ...sideBySide].reduce((t, b) => t + b.length, 0)
     const all: Result[] = []
+    let done = 0
+    let stopped: string | null = null
+    stopRef.current = false
     setResults(null)
     setRunError(null)
-    setRun({ done: 0, total: ids.length })
-    let stopped: string | null = null
-    for (let i = 0; i < ids.length && !stopped; i += BRING_IN_BATCH) {
-      const batch = ids.slice(i, i + BRING_IN_BATCH)
-      try {
-        const res = await fetch("/api/master/library/bring-in", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            ids: batch,
-            ...(dest === "site" ? { site_id: siteId } : { set: destSet }),
-            ...(category ? { category } : {}),
-          }),
-        })
-        const json = await res.json().catch(() => ({}))
-        if (!res.ok) stopped = json.error ?? "The products could not be added. Try again."
-        else all.push(...((json.results ?? []) as Result[]).filter(Boolean))
-      } catch {
-        stopped = "The products could not be added. Check the connection and try again."
-      }
-      setRun({ done: Math.min(i + BRING_IN_BATCH, ids.length), total: ids.length })
+    setResultNames(names)
+    setRun({ done: 0, total })
+    const one = async (batch: string[]) => {
+      const got = await sendBatch(batch, where)
+      if (typeof got === "string") stopped ??= got
+      else all.push(...got)
+      done += batch.length
+      setRun({ done, total })
+    }
+    for (const batch of oneByOne) {
+      if (stopped || stopRef.current) break
+      await one(batch)
+    }
+    let next = 0
+    await Promise.all(
+      Array.from({ length: Math.min(lanes, sideBySide.length) }, async () => {
+        while (!stopped && !stopRef.current && next < sideBySide.length) await one(sideBySide[next++])
+      }),
+    )
+    if (!stopped && stopRef.current && done < total) {
+      stopped = `Stopped after ${plural(done, "product")} of ${n(total)}. Add all again to carry on: the ones already added are updated, not doubled.`
     }
     const landed = new Set(all.filter((r) => r.status !== "skipped").map((r) => r.id))
     setChosen((prev) => new Map(Array.from(prev).filter(([id]) => !landed.has(id))))
@@ -164,6 +235,57 @@ export default function LibraryPicker({
     setRunError(stopped)
     setDoneFor({ site: dest === "site" ? site : null, set: destSet })
     setRun(null)
+  }
+
+  async function bringIn() {
+    if (!destSet || chosenList.length === 0 || busy) return
+    const ids = chosenList.map((x) => x.id)
+    const batches: string[][] = []
+    for (let i = 0; i < ids.length; i += BRING_IN_BATCH) batches.push(ids.slice(i, i + BRING_IN_BATCH))
+    await runBatches(batches, [], 1, new Map(chosenList.map((x) => [x.id, x.name])))
+  }
+
+  /** Read every match from the library (a few hundred per call) and show what "Add all" would add. */
+  async function countAll() {
+    if (busy || (!prefix && !q.trim())) return
+    const mine = ++bulkRun.current
+    setBulk({ phase: "counting", found: 0 })
+    setBulkError(null)
+    const found = new Map<string, BulkItem>()
+    let cursor: string | null = null
+    try {
+      do {
+        const p = new URLSearchParams({ show })
+        if (q.trim()) p.set("q", q.trim())
+        if (prefix) p.set("prefix", prefix)
+        if (cursor) p.set("cursor", cursor)
+        const res = await fetch(`/api/master/library/all?${p}`)
+        const json = await res.json().catch(() => ({}))
+        if (mine !== bulkRun.current) return
+        if (!res.ok) {
+          setBulk(null)
+          setBulkError(json.error ?? "The library could not be read. Try again.")
+          return
+        }
+        for (const it of (Array.isArray(json.items) ? json.items : []) as BulkItem[]) found.set(it.id, it)
+        cursor = typeof json.next_cursor === "string" ? json.next_cursor : null
+        setBulk({ phase: "counting", found: found.size })
+      } while (cursor && found.size <= ADD_ALL_MAX)
+      setBulk({ phase: "ready", items: Array.from(found.values()), tooMany: cursor !== null || found.size > ADD_ALL_MAX })
+    } catch {
+      if (mine !== bulkRun.current) return
+      setBulk(null)
+      setBulkError("The library could not be read. Check the connection and try again.")
+    }
+  }
+
+  async function addAll() {
+    if (!bulk || bulk.phase !== "ready" || bulk.tooMany || !destSet || busy) return
+    const { oneByOne, sideBySide } = addAllBatches(bulk.items)
+    const names = new Map(bulk.items.map((x) => [x.id, x.name]))
+    setBulk(null)
+    await runBatches(oneByOne, sideBySide, ADD_ALL_LANES, names)
+    load(null)
   }
 
   if (!ready) {
@@ -267,6 +389,25 @@ export default function LibraryPicker({
             aria-label="Search the product library"
             className="flex-1 min-w-56 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
+          <label className="flex items-center gap-2 text-xs font-semibold text-gray-600">
+            Customer
+            <input
+              type="text"
+              value={customer}
+              list="library-customers"
+              onChange={(e) => setCustomer(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5))}
+              placeholder="SKU start"
+              aria-label="Customer: the first letters of its SKUs"
+              className="w-28 px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <datalist id="library-customers">
+              {Object.entries(CUSTOMER_BRANDS).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v.name}
+                </option>
+              ))}
+            </datalist>
+          </label>
           <div className="flex gap-1" role="group" aria-label="Which products">
             {SHOWS.map((s) => (
               <button
@@ -286,6 +427,104 @@ export default function LibraryPicker({
           </div>
         </div>
 
+        {customer && !prefix && (
+          <p className="text-xs text-amber-700 -mt-2 mb-4">A customer is the first 2 to 5 letters of its SKUs, like WAL or KNC.</p>
+        )}
+
+        {/* Add every match */}
+        {(prefix || q.trim()) && !busy && (
+          <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 mb-4 text-sm text-blue-900">
+            {!bulk && (
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="flex-1 min-w-56">
+                  Want them all? Add every one of the {matchLabel}
+                  {show === "sku" ? " that have a SKU" : show === "no_sku" ? " that are approved with no SKU yet" : ""} in one go.
+                </span>
+                <button
+                  type="button"
+                  onClick={countAll}
+                  className="bg-white border border-blue-300 hover:border-blue-500 text-blue-700 font-semibold text-sm px-4 py-2 rounded-lg"
+                >
+                  Add all {prefix || "matches"}…
+                </button>
+              </div>
+            )}
+            {bulk?.phase === "counting" && (
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="flex-1">Finding every one of the {matchLabel}… {n(bulk.found)} so far</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    bulkRun.current++
+                    setBulk(null)
+                  }}
+                  className="text-xs text-blue-700 underline"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+            {bulk?.phase === "ready" &&
+              (() => {
+                const withSku = bulk.items.filter((x) => x.kind === "sku").length
+                const noSku = bulk.items.length - withSku
+                const noPhotoCount = bulk.items.filter((x) => !x.photo).length
+                const destName = dest === "site" ? site?.name : destSet
+                return (
+                  <div>
+                    {bulk.tooMany ? (
+                      <p className="font-semibold">
+                        More than {n(ADD_ALL_MAX)} {matchLabel}. Narrow it with search words or a filter, and add it in parts.
+                      </p>
+                    ) : bulk.items.length === 0 ? (
+                      <p className="font-semibold">No {matchLabel} can go on a site.</p>
+                    ) : (
+                      <>
+                        <p className="font-semibold">
+                          {plural(bulk.items.length, "product")} found
+                          {noSku > 0 ? `: ${n(withSku)} with a SKU, ${n(noSku)} approved with no SKU yet` : ""}.
+                          {noPhotoCount > 0 && ` ${plural(noPhotoCount, "has", "have")} no photo.`}
+                        </p>
+                        <p className="text-xs mt-1 text-blue-800">
+                          They go to {destName ? <strong>{destName}</strong> : "the site or set chosen above"}
+                          {category ? `, all under ${categories.find((c) => c.slug === category)?.name ?? category}` : ""}.
+                          Products already there are updated (name, size, category and photo); prices, descriptions and
+                          minimums typed here are kept. Copying the photos takes a few minutes: keep this page open.
+                        </p>
+                      </>
+                    )}
+                    <div className="flex flex-wrap items-center gap-3 mt-3">
+                      {!bulk.tooMany && bulk.items.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={addAll}
+                          disabled={!destSet}
+                          className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-semibold px-5 py-2 rounded-lg"
+                        >
+                          Add all {n(bulk.items.length)}
+                          {destName ? ` to ${destName}` : ""}
+                        </button>
+                      )}
+                      <button type="button" onClick={() => setBulk(null)} className="text-xs text-blue-700 underline">
+                        Cancel
+                      </button>
+                      {!destSet && !bulk.tooMany && bulk.items.length > 0 && (
+                        <span className="text-xs text-amber-700">
+                          {dest === "site" ? "Choose the site they go to, above." : "Name the set they go into, above."}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )
+              })()}
+          </div>
+        )}
+        {bulkError && (
+          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm px-4 py-3 mb-4">
+            {bulkError}
+          </div>
+        )}
+
         {error && (
           <div role="alert" className="rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm px-4 py-3 mb-4">
             {error}
@@ -296,7 +535,9 @@ export default function LibraryPicker({
           <p className="text-sm text-gray-500 py-8 text-center">
             {show === "no_sku"
               ? "No approved products without a SKU match. Catalog Studio shows them to this site only once marketing has approved them."
-              : "No products match. Try fewer words, or part of the SKU."}
+              : prefix
+                ? `No ${prefix} products match. Check the customer's SKU start, or try fewer words.`
+                : "No products match. Try fewer words, or part of the SKU."}
           </p>
         )}
 
@@ -382,21 +623,23 @@ export default function LibraryPicker({
           {runError && <p className="font-bold mb-1">{runError}</p>}
           {results && results.length > 0 && (
             <p className="font-bold">
-              {[added && `${added} added`, updated && `${updated} updated`, skipped.length && `${skipped.length} not added`]
+              {[added && `${n(added)} added`, updated && `${n(updated)} updated`, skipped.length && `${n(skipped.length)} not added`]
                 .filter(Boolean)
                 .join(", ") || "Nothing was added"}
             </p>
           )}
           {noPhoto.length > 0 && (
             <p className="mt-1">
-              Without a photo: {noPhoto.map((r) => r.name).join(", ")}. Add one under Products.
+              Without a photo: {someNames(noPhoto.map((r) => r.name ?? resultNames.get(r.id) ?? "a product"))}. Add one under
+              Products.
             </p>
           )}
-          {skipped.map((r) => (
+          {skipped.slice(0, NAMES_SHOWN).map((r) => (
             <p key={r.id} className="mt-1">
-              {chosen.get(r.id)?.name ?? "A product"}: {r.reason}
+              {resultNames.get(r.id) ?? "A product"}: {r.reason}
             </p>
           ))}
+          {skipped.length > NAMES_SHOWN && <p className="mt-1">…and {plural(skipped.length - NAMES_SHOWN, "more")}.</p>}
           {added + updated > 0 &&
             (doneFor.site ? (
               <p className="mt-2">
@@ -423,8 +666,17 @@ export default function LibraryPicker({
           <div>
             <div className="flex items-center justify-between text-xs mb-1.5">
               <span className="font-semibold text-blue-900">
-                Adding products and copying photos… {run.done} / {run.total}
+                Adding products and copying photos… {n(run.done)} / {n(run.total)}
               </span>
+              {run.total > BRING_IN_BATCH && (
+                <button
+                  type="button"
+                  onClick={() => (stopRef.current = true)}
+                  className="text-xs font-semibold text-gray-600 hover:text-gray-900 underline"
+                >
+                  Stop
+                </button>
+              )}
             </div>
             <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
               <div

@@ -114,7 +114,7 @@ or removed instead of being a permanent flat composite.
   Studio products a site may show, slugs, the row written; tested by
   `npm test`), `lib/studio-library.ts` (signs in to Studio, reads
   `/api/v2/library` + `/details`, reads photos), `lib/library-photo.ts`
-  (copies a photo, 1600 px WebP), `app/api/master/library/{search,bring-in,thumb}`,
+  (copies a photo, 1600 px WebP), `app/api/master/library/{search,all,bring-in,thumb}`,
   `app/master/(authed)/import/{ImportTabs,LibraryPicker,CsvImport}.tsx`
 - Cart/PO flow: `app/sites/[slug]/(protected)/_cart/*` (CartProvider,
   AddToCartButton, CartButton), `.../cart/CartClient.tsx` (review + required
@@ -161,6 +161,12 @@ or removed instead of being a permanent flat composite.
   `studio:<studio id>` and the SKU (or `no-sku`); a second bring-in into the
   same set updates that row (name, size, category, photo) and keeps price,
   description and minimums. Nothing writes to Studio.
+  **A whole customer:** the Customer box is a SKU start (`prefix=WAL`; WAL,
+  KNC, AMZ, SCA also send Studio's `brand`, which brings that customer's
+  approved no-SKU products too). "Add all" reads every match through
+  `/api/master/library/all` (500 per call, up to `ADD_ALL_MAX`), then runs the
+  bring-in in batches of 8: no-SKU ones one at a time (their slugs can
+  collide), SKU ones `ADD_ALL_LANES` side by side. Walmart: 1,316 products.
 - **Marketing popup** — opt-in per site (`tenants.popup.enabled`), edited in the
   edit form's "Popup" section. Two modes: `embed` (paste a HubSpot-style
   snippet, injected verbatim; `embedFramed` — default true — wraps it in our own
@@ -227,6 +233,15 @@ or removed instead of being a permanent flat composite.
   `fastsigns-ecom-demo`). The duplicate was deleted. Repo is linked to
   `fastsigns-demos`.
 
+- **Supabase reads stop at 1,000 rows without saying so.** A site with a whole
+  customer holds more, so `getProducts`, `getCategories`, `getAllProducts`
+  and `listImportTags` read in pages (`readAll` in `lib/products-db.ts`, with
+  `slug` as the last order so pages don't overlap). Any new read of
+  `products` that can pass 1,000 rows needs the same.
+- **Big sites list in pages** (`lib/storefront-paging.ts`): past `BIG_SITE`
+  (120) products a category or search shows 60 a page (`?page=`), All
+  products previews 12 per category, and the v2 home shows 24. Under 120
+  nothing changes, so today's sites look as before.
 - **Library products never show on a site that chose nothing.** A site with no
   categories and no sets shows the whole bank; `getProducts`/`getCategories`
   leave out rows tagged `library` there. A product belongs to ONE set

@@ -147,3 +147,30 @@ test("categories and set names", () => {
   assert.equal(L.cleanSetName(""), "")
   assert.equal(L.cleanSetName(null), "")
 })
+
+test("a customer is the start of its SKUs", () => {
+  assert.equal(L.cleanCustomer(" wal "), "WAL")
+  assert.equal(L.cleanCustomer("knc"), "KNC")
+  assert.equal(L.cleanCustomer("CP2"), "CP2")
+  assert.equal(L.cleanCustomer("W"), "", "one letter is too short")
+  assert.equal(L.cleanCustomer("WALMART"), "", "six letters is too long")
+  assert.equal(L.cleanCustomer("WA-L"), "")
+  assert.equal(L.cleanCustomer(null), "")
+  assert.equal(L.customerBrand("WAL"), "walmart", "Walmart's approved no-SKU products come too")
+  assert.equal(L.customerBrand("DHL"), null)
+  assert.equal(L.customerBrand("toString"), null)
+})
+
+test("Add all: no-SKU products one batch at a time, then the SKUs side by side", () => {
+  const items = [
+    ...Array.from({ length: 19 }, (_, i) => ({ id: `s${i}`, kind: "sku" })),
+    ...Array.from({ length: 10 }, (_, i) => ({ id: `n${i}`, kind: "no_sku" })),
+  ]
+  const { oneByOne, sideBySide } = L.addAllBatches(items)
+  assert.deepEqual(oneByOne.map((b) => b.length), [8, 2])
+  assert.ok(oneByOne.flat().every((id) => id.startsWith("n")))
+  assert.deepEqual(sideBySide.map((b) => b.length), [8, 8, 3])
+  assert.ok(sideBySide.flat().every((id) => id.startsWith("s")))
+  assert.equal(new Set([...oneByOne.flat(), ...sideBySide.flat()]).size, 29, "every product once")
+  assert.ok(L.BRING_IN_BATCH <= 8 && L.ADD_ALL_LANES >= 1 && L.ADD_ALL_MAX >= 1316, "a whole Walmart fits in one go")
+})

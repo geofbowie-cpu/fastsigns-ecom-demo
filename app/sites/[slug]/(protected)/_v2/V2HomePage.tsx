@@ -8,6 +8,7 @@ import { Badge } from "@/components/v2/ui/badge"
 import { Breadcrumb } from "@/components/v2/ui/breadcrumb"
 import { EmailLink, PhoneLink } from "@/components/TrackableLink"
 import V2SearchBox from "../products/_v2/V2SearchBox"
+import { BIG_SITE, HOME_PREVIEW } from "@/lib/storefront-paging"
 import type { ResolvedBrand } from "@/lib/resolve-brand"
 import type { BankProduct, BankCategory } from "@/lib/product-bank"
 import type { Tenant } from "@/lib/tenant"
@@ -387,6 +388,8 @@ function ProductCard({
           <img
             src={product.imageUrl}
             alt={product.name}
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover"
           />
         ) : (
@@ -501,11 +504,24 @@ function ProductGrid({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
-          {products.map((p) => (
-            <ProductCard key={p.slug} product={p} slug={slug} b={b} />
-          ))}
-        </div>
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
+            {/* A big site (lib/storefront-paging.ts) shows a preview here; the rest are a click away. */}
+            {(products.length > BIG_SITE ? products.slice(0, HOME_PREVIEW) : products).map((p) => (
+              <ProductCard key={p.slug} product={p} slug={slug} b={b} />
+            ))}
+          </div>
+          {products.length > BIG_SITE && (
+            <div className="text-center mt-6">
+              <Link
+                href={`/sites/${slug}/products`}
+                className="inline-block text-sm font-semibold text-ink-900 border border-ink-200 bg-white rounded-card px-4 py-2 hover:border-ink-400"
+              >
+                See all {products.length.toLocaleString("en-US")} products →
+              </Link>
+            </div>
+          )}
+        </>
       )}
     </div>
   )

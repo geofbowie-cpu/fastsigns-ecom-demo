@@ -48,7 +48,53 @@ export const STUDIO_TAG_PREFIX = "studio:"
 export const LIBRARY_TAG = "library"
 /** Products per bring-in call: each one copies and resizes a photo. */
 export const BRING_IN_BATCH = 8
+/** Bring-in calls at once when adding a whole customer (each is BRING_IN_BATCH products). */
+export const ADD_ALL_LANES = 3
+/** The most products "Add all" takes in one go; past this, narrow the search. */
+export const ADD_ALL_MAX = 2500
 export const NO_CATEGORY = { slug: "other-products", name: "Other products" }
+
+/**
+ * A customer, as RUKH names one: the first letters of its SKUs (WAL, KNC,
+ * DHL…). Studio lists by them with ?prefix=. Studio's own customer brands
+ * also have approved products with no SKU yet marked for them, which
+ * ?brand= brings in beside the SKUs (Studio's lib/brands/customers.ts).
+ */
+export const CUSTOMER_BRANDS: Readonly<Record<string, { brand: string; name: string }>> = {
+  WAL: { brand: "walmart", name: "Walmart" },
+  KNC: { brand: "kenco", name: "Kenco" },
+  AMZ: { brand: "amazon", name: "Amazon" },
+  SCA: { brand: "supplychainsigns", name: "SupplyChainSigns" },
+}
+
+/** A customer's SKU start as Studio takes it (2 to 5 letters or digits, upper case), or "". */
+export function cleanCustomer(s: unknown): string {
+  if (typeof s !== "string") return ""
+  const v = s.trim().toUpperCase()
+  return /^[A-Z0-9]{2,5}$/.test(v) ? v : ""
+}
+
+/** Studio's brand for a customer's no-SKU products, or null when it has none. */
+export function customerBrand(prefix: string): string | null {
+  return Object.prototype.hasOwnProperty.call(CUSTOMER_BRANDS, prefix) ? CUSTOMER_BRANDS[prefix].brand : null
+}
+
+/**
+ * The order "Add all" adds in: products with no SKU first, one batch at a time
+ * (two of them can share a name, so their slugs are chosen one after another),
+ * then the SKUs in batches that may run side by side (a SKU's slug is its own).
+ */
+export function addAllBatches(items: { id: string; kind: "sku" | "no_sku" }[], size = BRING_IN_BATCH) {
+  const cut = (ids: string[]) => {
+    const out: string[][] = []
+    for (let i = 0; i < ids.length; i += size) out.push(ids.slice(i, i + size))
+    return out
+  }
+  return {
+    oneByOne: cut(items.filter((x) => x.kind === "no_sku").map((x) => x.id)),
+    sideBySide: cut(items.filter((x) => x.kind === "sku").map((x) => x.id)),
+  }
+}
 
 /** Same rule as the CSV importer: lowercase, alphanumerics and hyphens only. */
 export function slugify(s: string): string {

@@ -1,15 +1,16 @@
-// GET /api/master/library/search?q=&show=all|sku|no_sku&cursor=&set=
+// GET /api/master/library/search?q=&show=all|sku|no_sku&prefix=&cursor=&set=
 //
 // One page of Catalog Studio's product library for the picker on
-// Master → Import. `set` (optional) is the set the admin is adding to; the
-// products that set already holds come back with in_set: true.
+// Master → Import. `prefix` (optional) is a customer's SKU start (WAL, KNC…).
+// `set` (optional) is the set the admin is adding to; the products that set
+// already holds come back with in_set: true.
 
 import { NextResponse } from "next/server"
 import { adminClient } from "@/lib/supabase"
 import { assertMasterAuth } from "@/lib/api-helpers"
 import { logger } from "@/lib/logger"
 import { studioErrorResponse } from "@/lib/library-api"
-import { cleanSetName, studioIdOf, studioTag } from "@/lib/library-pick"
+import { cleanCustomer, cleanSetName, studioIdOf, studioTag } from "@/lib/library-pick"
 import { searchLibrary, type LibraryShow } from "@/lib/studio-library"
 
 export const runtime = "nodejs"
@@ -26,7 +27,8 @@ export async function GET(req: Request) {
   const setName = cleanSetName(p.get("set"))
 
   try {
-    const { picks, nextCursor } = await searchLibrary({ q: p.get("q") ?? "", show, cursor })
+    const prefix = cleanCustomer(p.get("prefix"))
+    const { picks, nextCursor } = await searchLibrary({ q: p.get("q") ?? "", show, prefix, cursor })
 
     const inSet = new Set<string>()
     if (setName && picks.length > 0) {

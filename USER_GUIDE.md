@@ -223,6 +223,23 @@ name, size and photo from the library and keeps the price and description
 you typed. A product marked "Only for Walmart" (or another customer) is
 that customer's in Catalog Studio: add it to that customer's site only.
 
+**A whole customer at once.** Type the start of the customer's SKUs in the
+**Customer** box (WAL for Walmart, KNC for Kenco, AMZ for Amazon, SCA for
+SupplyChainSigns, or any other, such as DHL), then press **Add all WAL…**.
+The screen counts every match first (for Walmart: about 1,300 with a SKU,
+plus the approved Walmart products with no SKU yet) and says where they
+will go; press **Add all** to start. Keep the page open while the photos
+copy: Walmart takes a few minutes. **Stop** halts it part-way. Press Add
+all again any time, for instance after RUKH adds new SKUs: the products
+already there are refreshed, not doubled, and the new ones are added.
+Search words and the filters narrow what Add all takes. It adds up to
+2,500 at a time.
+
+A site with that many products shows them in pages: past 120 products, the
+All products page shows the first 12 of each category with "See all", a
+category or a search shows 60 a page, and the v2 home page shows 24 with
+"See all N products". Smaller sites look as before.
+
 **CSV upload.** Upload a CSV of product rows. Tag the import batch so you
 can later toggle it on/off per campaign in the "Imported product sets"
 section of the edit screen.

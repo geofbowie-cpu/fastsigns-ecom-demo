@@ -3,6 +3,8 @@
 
 import { Suspense } from "react"
 import Link from "next/link"
+import StorePager from "@/components/StorePager"
+import { pageSizeFor, paginate, productsHref } from "@/lib/storefront-paging"
 import { v2FontVars } from "@/lib/fonts"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/v2/ui/badge"
@@ -22,6 +24,8 @@ export type V2ProductsPageProps = {
   filtered: BankProduct[]
   category: string | undefined
   q: string | undefined
+  /** The page of `filtered` to show (lib/storefront-paging.ts); 1 when left out. */
+  page?: number
   isAdmin: boolean
 }
 
@@ -387,7 +391,7 @@ function ProductCard({
           <div className="aspect-[4/3] overflow-hidden relative">
             {product.imageUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover" />
+              <img src={product.imageUrl} alt={product.name} loading="lazy" decoding="async" className="w-full h-full object-cover" />
             ) : (
               <div
                 className="w-full h-full flex items-center justify-center"
@@ -435,6 +439,8 @@ function ProductCard({
           <img
             src={product.imageUrl}
             alt={product.name}
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover"
           />
         ) : (
@@ -505,6 +511,8 @@ function ProductGrid({
   b,
   category,
   q,
+  page,
+  siteTotal,
   enableCart,
 }: {
   filtered: BankProduct[]
@@ -513,11 +521,15 @@ function ProductGrid({
   b: ResolvedBrand
   category: string | undefined
   q: string | undefined
+  page: number
+  /** All the site's products, for its page size (lib/storefront-paging.ts). */
+  siteTotal: number
   enableCart: boolean
 }) {
   const activeCategory = category
     ? cats.find((c) => c.slug === category)
     : undefined
+  const paged = paginate(filtered, page, pageSizeFor(siteTotal))
 
   return (
     <div className="flex-1 min-w-0">
@@ -535,7 +547,7 @@ function ProductGrid({
             </h1>
           )}
           <span className="text-xs text-ink-600 font-medium">
-            {filtered.length} product{filtered.length !== 1 ? "s" : ""}
+            {filtered.length.toLocaleString("en-US")} product{filtered.length !== 1 ? "s" : ""}
           </span>
         </div>
         {/* Sort by mock — URL-driven, no client state */}
@@ -583,11 +595,19 @@ function ProductGrid({
           </Link>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
-          {filtered.map((p) => (
-            <ProductCard key={p.slug} product={p} slug={slug} b={b} enableCart={enableCart} />
-          ))}
-        </div>
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
+            {paged.items.map((p) => (
+              <ProductCard key={p.slug} product={p} slug={slug} b={b} enableCart={enableCart} />
+            ))}
+          </div>
+          <StorePager
+            page={paged.page}
+            pages={paged.pages}
+            hrefFor={(n) => productsHref(slug, { category, q, page: n })}
+            className="mt-6"
+          />
+        </>
       )}
     </div>
   )
@@ -651,6 +671,7 @@ export default function V2ProductsPage({
   filtered,
   category,
   q,
+  page = 1,
   isAdmin,
 }: V2ProductsPageProps) {
   return (
@@ -691,6 +712,8 @@ export default function V2ProductsPage({
             b={b}
             category={category}
             q={q}
+            page={page}
+            siteTotal={all.length}
             enableCart={tenant.enable_cart}
           />
         </div>
