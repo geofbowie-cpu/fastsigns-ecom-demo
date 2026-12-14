@@ -1292,6 +1292,10 @@ function SiteProductsManager({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [deletingSlug, setDeletingSlug] = useState<string | null>(null)
+  // A site filled from the product library can hold hundreds: show the first few.
+  const [showAllSite, setShowAllSite] = useState(false)
+  const SITE_LIST_SHOWN = 50
+  const listed = showAllSite ? siteProducts : siteProducts.slice(0, SITE_LIST_SHOWN)
 
   function derivedSlug() {
     return name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
@@ -1354,7 +1358,7 @@ function SiteProductsManager({
       {/* Existing site-specific products */}
       {siteProducts.length > 0 && (
         <div className="space-y-1">
-          {siteProducts.map((p) => (
+          {listed.map((p) => (
             <div key={p.slug} className="flex items-center gap-2 py-1.5 px-3 bg-white border border-gray-100 rounded-lg">
               <div className="flex-1 min-w-0">
                 <span className="text-sm font-semibold text-gray-800">{p.name}</span>
@@ -1373,6 +1377,15 @@ function SiteProductsManager({
               </button>
             </div>
           ))}
+          {siteProducts.length > SITE_LIST_SHOWN && (
+            <button
+              type="button"
+              onClick={() => setShowAllSite((v) => !v)}
+              className="text-xs font-semibold text-blue-600 hover:text-blue-800 px-1 py-1"
+            >
+              {showAllSite ? "Show fewer" : `Show all ${siteProducts.length.toLocaleString("en-US")}`}
+            </button>
+          )}
         </div>
       )}
 

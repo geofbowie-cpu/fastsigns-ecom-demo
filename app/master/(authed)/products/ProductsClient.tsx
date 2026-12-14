@@ -358,7 +358,7 @@ function ProductRow({
       <div className="shrink-0 w-10 h-10 rounded-lg overflow-hidden border border-gray-100">
         {product.imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover" />
+          <img src={product.imageUrl} alt={product.name} loading="lazy" decoding="async" className="w-full h-full object-cover" />
         ) : (
           <div
             className="w-full h-full flex items-center justify-center text-white text-xs font-bold"
@@ -432,6 +432,9 @@ function ProductRow({
 // Main products client
 // ─────────────────────────────────────────────────────────────
 
+/** Rows each category shows before "Show all". */
+const ROWS_SHOWN = 50
+
 export default function ProductsClient({
   initialProducts,
   categories,
@@ -443,6 +446,9 @@ export default function ProductsClient({
   const [products, setProducts] = useState<DbProduct[]>(initialProducts)
   const [search, setSearch] = useState("")
   const [showNew, setShowNew] = useState(false)
+  // A customer from the product library can put 1,000+ products in a few
+  // categories: each shows its first rows until "Show all" is pressed.
+  const [openCats, setOpenCats] = useState<Set<string>>(new Set())
 
   const q = search.trim().toLowerCase()
   const filtered = q
@@ -529,11 +535,11 @@ export default function ProductsClient({
 
       {/* Stats */}
       <div className="flex items-center gap-3 text-xs text-gray-500">
-        <span>{products.length} products total</span>
+        <span>{products.length.toLocaleString("en-US")} products total</span>
         <span>·</span>
-        <span>{products.filter((p) => !p.import_tag).length} built-in</span>
+        <span>{products.filter((p) => !p.import_tag).length.toLocaleString("en-US")} built-in</span>
         <span>·</span>
-        <span>{products.filter((p) => p.import_tag).length} imported / site-specific</span>
+        <span>{products.filter((p) => p.import_tag).length.toLocaleString("en-US")} imported / site-specific</span>
       </div>
 
       {/* Grouped product list */}
@@ -549,10 +555,10 @@ export default function ProductsClient({
             <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
               {cat.name}
             </h2>
-            <span className="text-xs text-gray-400">{catProducts.length}</span>
+            <span className="text-xs text-gray-400">{catProducts.length.toLocaleString("en-US")}</span>
           </div>
           <div className="space-y-1.5">
-            {catProducts.map((p) => (
+            {(openCats.has(cat.slug) ? catProducts : catProducts.slice(0, ROWS_SHOWN)).map((p) => (
               <ProductRow
                 key={p.slug}
                 product={p}
@@ -561,6 +567,24 @@ export default function ProductsClient({
                 onDeleted={handleDeleted}
               />
             ))}
+            {catProducts.length > ROWS_SHOWN && (
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenCats((prev) => {
+                    const next = new Set(prev)
+                    if (next.has(cat.slug)) next.delete(cat.slug)
+                    else next.add(cat.slug)
+                    return next
+                  })
+                }
+                className="text-xs font-semibold text-blue-600 hover:text-blue-800 px-1 py-1"
+              >
+                {openCats.has(cat.slug)
+                  ? "Show fewer"
+                  : `Show all ${catProducts.length.toLocaleString("en-US")} in ${cat.name}`}
+              </button>
+            )}
           </div>
         </div>
       ))}

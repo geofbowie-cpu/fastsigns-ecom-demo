@@ -10,6 +10,8 @@ import { isMasterAuthed } from "@/lib/master-auth"
 import SearchInput from "./SearchInput"
 import ProductCardActions from "./ProductCardActions"
 import CategoryIcon from "@/components/CategoryIcon"
+import StorePager from "@/components/StorePager"
+import { BIG_SITE, SECTION_PREVIEW, pageNumber, pageSizeFor, paginate, productsHref } from "@/lib/storefront-paging"
 import { PhoneLink, EmailLink } from "@/components/TrackableLink"
 import type { ResolvedBrand } from "@/lib/resolve-brand"
 import type { Tenant } from "@/lib/tenant"
@@ -20,10 +22,10 @@ export default async function TenantProductsPage({
   searchParams,
 }: {
   params: Promise<{ slug: string }>
-  searchParams: Promise<{ category?: string; q?: string }>
+  searchParams: Promise<{ category?: string; q?: string; page?: string }>
 }) {
   const { slug } = await params
-  const { category, q } = await searchParams
+  const { category, q, page } = await searchParams
   const [tenant, isAdmin] = await Promise.all([
     getTenantBySlug(slug),
     isMasterAuthed(),
@@ -66,8 +68,13 @@ export default async function TenantProductsPage({
 
   if (tenant.theme === "v2") {
     const { default: V2ProductsPage } = await import("./_v2/V2ProductsPage")
-    return <V2ProductsPage slug={slug} tenant={tenant} b={b} cats={cats} all={all} filtered={filtered} category={category} q={q} isAdmin={isAdmin} />
+    return <V2ProductsPage slug={slug} tenant={tenant} b={b} cats={cats} all={all} filtered={filtered} category={category} q={q} page={pageNumber(page)} isAdmin={isAdmin} />
   }
+
+  // A big site (lib/storefront-paging.ts): a category comes in pages, and the
+  // All products view shows a preview of each category.
+  const big = all.length > BIG_SITE
+  const paged = paginate(filtered, pageNumber(page), pageSizeFor(all.length))
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -118,7 +125,7 @@ export default async function TenantProductsPage({
           <div>
             <h1 className="text-3xl font-black text-gray-900">All products</h1>
             <p className="text-sm text-gray-500 mt-1">
-              {filtered.length} product{filtered.length !== 1 ? "s" : ""}
+              {filtered.length.toLocaleString("en-US")} product{filtered.length !== 1 ? "s" : ""}
               {query && <> matching &ldquo;<span className="font-medium text-gray-700">{q}</span>&rdquo;</>}
               {" · "}{b.company}
             </p>
@@ -173,11 +180,19 @@ export default async function TenantProductsPage({
 
         {/* When a category is selected: flat grid */}
         {category && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-            {filtered.map((p) => (
-              <ProductCard key={p.slug} p={p} slug={slug} b={b} tenant={tenant} />
-            ))}
-          </div>
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+              {paged.items.map((p) => (
+                <ProductCard key={p.slug} p={p} slug={slug} b={b} tenant={tenant} />
+              ))}
+            </div>
+            <StorePager
+              page={paged.page}
+              pages={paged.pages}
+              hrefFor={(n) => productsHref(slug, { category, q: query ? q : null, page: n })}
+              className="mt-8"
+            />
+          </>
         )}
 
         {/* When no category selected: grouped by category */}
@@ -211,10 +226,18 @@ export default async function TenantProductsPage({
                     <span className="text-sm text-gray-400 font-normal">({products.length})</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-                    {products.map((p) => (
+                    {(big ? products.slice(0, SECTION_PREVIEW) : products).map((p) => (
                       <ProductCard key={p.slug} p={p} slug={slug} b={b} tenant={tenant} />
                     ))}
                   </div>
+                  {big && products.length > SECTION_PREVIEW && (
+                    <Link
+                      href={productsHref(slug, { category: cat.slug, q: query ? q : null })}
+                      className="inline-block mt-4 text-sm font-semibold text-gray-900 underline hover:no-underline"
+                    >
+                      See all {products.length} in {cat.name} →
+                    </Link>
+                  )}
                 </div>
               ))}
             </div>
@@ -245,6 +268,8 @@ function ProductCard({
           <img
             src={p.imageUrl}
             alt={p.name}
+            loading="lazy"
+            decoding="async"
             className="h-36 w-full object-cover group-hover:scale-[1.02] transition-transform"
           />
         ) : (

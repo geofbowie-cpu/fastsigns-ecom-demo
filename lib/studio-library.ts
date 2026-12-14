@@ -7,7 +7,7 @@
 // Studio account this app reads as). NEVER import this from a client component.
 
 import { logger } from "@/lib/logger"
-import { RUKH_PHOTO_RE, toPick, type LibraryPick, type StudioItem } from "@/lib/library-pick"
+import { RUKH_PHOTO_RE, customerBrand, toPick, type LibraryPick, type StudioItem } from "@/lib/library-pick"
 
 export type StudioErrorCode = "not_configured" | "sign_in" | "refused" | "unreachable" | "bad_answer"
 
@@ -186,35 +186,84 @@ function resolver(): (url: string) => string {
 
 export type LibraryShow = "all" | "sku" | "no_sku"
 
+export type LibraryQuery = {
+  q?: string
+  show?: LibraryShow
+  /** A customer's SKU start (WAL, KNC…), already cleaned with cleanCustomer. */
+  prefix?: string
+}
+
+/** Studio's ?query for one page of the library. */
+function libraryParams(opts: LibraryQuery, limit: number, order: "name" | "sku", cursor: string | null) {
+  const p = new URLSearchParams({ limit: String(limit), order })
+  const q = (opts.q ?? "").trim().slice(0, 80)
+  if (q) p.set("q", q)
+  if (opts.show === "sku") p.set("status", "active")
+  if (opts.show === "no_sku") p.set("status", "proposed")
+  if (opts.prefix) {
+    p.set("prefix", opts.prefix)
+    // A Studio customer brand: its approved no-SKU products too ("Only for Walmart").
+    const brand = customerBrand(opts.prefix)
+    if (brand) p.set("brand", brand)
+  }
+  if (cursor) p.set("cursor", cursor)
+  return p
+}
+
+async function libraryPage(opts: LibraryQuery, limit: number, order: "name" | "sku", cursor: string | null) {
+  const got = await studio(`/api/v2/library?${libraryParams(opts, limit, order, cursor)}`, { method: "GET" })
+  const items: StudioItem[] = Array.isArray(got?.items) ? (got.items as StudioItem[]) : []
+  const next = typeof got?.next_cursor === "string" && got.next_cursor ? got.next_cursor : null
+  return { items, next }
+}
+
 /**
  * One page of the library for the picker. Studio searches word by word in the
  * SKU, the name and the category. Items a site may not show (see pickKind) are
  * dropped here, so a page can come back short; `nextCursor` is null at the end.
  */
-export async function searchLibrary(opts: {
-  q?: string
-  show?: LibraryShow
-  cursor?: string | null
-}): Promise<{ picks: LibraryPick[]; nextCursor: string | null }> {
+export async function searchLibrary(
+  opts: LibraryQuery & { cursor?: string | null },
+): Promise<{ picks: LibraryPick[]; nextCursor: string | null }> {
   const resolve = resolver()
   const picks: LibraryPick[] = []
   let cursor = opts.cursor ?? null
   // A page of nothing but products a site may not show is skipped, a few at most.
   for (let page = 0; page < 4; page++) {
-    const p = new URLSearchParams({ limit: String(SEARCH_PAGE), order: "name" })
-    const q = (opts.q ?? "").trim().slice(0, 80)
-    if (q) p.set("q", q)
-    if (opts.show === "sku") p.set("status", "active")
-    if (opts.show === "no_sku") p.set("status", "proposed")
-    if (cursor) p.set("cursor", cursor)
-    const got = await studio(`/api/v2/library?${p}`, { method: "GET" })
-    const items: StudioItem[] = Array.isArray(got?.items) ? (got.items as StudioItem[]) : []
+    const { items, next } = await libraryPage(opts, SEARCH_PAGE, "name", cursor)
     for (const it of items) {
       const pick = toPick(it, resolve)
       if (pick) picks.push(pick)
     }
-    cursor = typeof got?.next_cursor === "string" && got.next_cursor ? got.next_cursor : null
+    cursor = next
     if (picks.length > 0 || !cursor) break
+  }
+  return { picks, nextCursor: cursor }
+}
+
+/** Studio's largest page, and how many of them one "Add all" call reads. */
+const COLLECT_PAGE = 100
+const COLLECT_PAGES = 5
+
+/**
+ * Every product that matches, for "Add all": up to COLLECT_PAGES pages of
+ * Studio's library per call, in SKU order, with `nextCursor` to read on from
+ * (null at the end). Only what a site may show (pickKind) comes back.
+ */
+export async function collectLibrary(
+  opts: LibraryQuery & { cursor?: string | null },
+): Promise<{ picks: LibraryPick[]; nextCursor: string | null }> {
+  const resolve = resolver()
+  const picks: LibraryPick[] = []
+  let cursor = opts.cursor ?? null
+  for (let page = 0; page < COLLECT_PAGES; page++) {
+    const { items, next } = await libraryPage(opts, COLLECT_PAGE, "sku", cursor)
+    for (const it of items) {
+      const pick = toPick(it, resolve)
+      if (pick) picks.push(pick)
+    }
+    cursor = next
+    if (!cursor) break
   }
   return { picks, nextCursor: cursor }
 }

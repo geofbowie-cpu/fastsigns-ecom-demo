@@ -20,15 +20,39 @@ export type DbCategory = BankCategory
 // Read helpers
 // ─────────────────────────────────────────────────────────────
 
+/**
+ * Supabase answers at most 1,000 rows per read, and says nothing when it cuts.
+ * A site filled from the product library can hold more (Walmart: 1,300+), so
+ * reads that can be long are made in pages until one comes back short. `page`
+ * builds a fresh query for each range and must order by something unique last.
+ */
+const ROWS_PER_READ = 1000
+/** A products row as read with select("*"); dbRowToProduct maps the rest. */
+type ProductRow = { slug: string; import_tag: string | null; [column: string]: unknown }
+type Read<T> = PromiseLike<{ data: T[] | null; error: { message: string } | null }>
+async function readAll<T>(page: (from: number, to: number) => Read<T>): Promise<{ data: T[]; error: string | null }> {
+  const out: T[] = []
+  for (let from = 0; ; from += ROWS_PER_READ) {
+    const { data, error } = await page(from, from + ROWS_PER_READ - 1)
+    if (error) return { data: out, error: error.message }
+    out.push(...(data ?? []))
+    if (!data || data.length < ROWS_PER_READ) return { data: out, error: null }
+  }
+}
+
 /** All distinct import tags that exist in the products table. */
 export async function listImportTags(): Promise<string[]> {
-  const { data, error } = await adminClient()
-    .from("products")
-    .select("import_tag")
-    .not("import_tag", "is", null)
-    .order("import_tag")
+  const { data, error } = await readAll<{ import_tag: string | null }>((from, to) =>
+    adminClient()
+      .from("products")
+      .select("import_tag")
+      .not("import_tag", "is", null)
+      .order("import_tag")
+      .order("slug")
+      .range(from, to),
+  )
   if (error) {
-    console.error("listImportTags failed:", error.message)
+    console.error("listImportTags failed:", error)
     return []
   }
   const seen = new Set<string>()
@@ -53,26 +77,27 @@ export async function getProducts(opts: {
 }): Promise<BankProduct[]> {
   const { enabledCategories = [], importTags = [], overrides = {} } = opts
 
-  let query = adminClient().from("products").select("*").order("name")
+  const { data, error } = await readAll<ProductRow>((from, to) => {
+    let query = adminClient().from("products").select("*").order("name").order("slug")
 
-  if (enabledCategories.length > 0 && importTags.length > 0) {
-    query = query.or(
-      `and(import_tag.is.null,category.in.(${enabledCategories.join(",")})),import_tag.in.(${importTags.join(",")})`
-    )
-  } else if (enabledCategories.length > 0) {
-    query = query.is("import_tag", null).in("category", enabledCategories)
-  } else if (importTags.length > 0) {
-    // All built-in + matching import tags
-    query = query.or(`import_tag.is.null,import_tag.in.(${importTags.join(",")})`)
-  } else {
-    // No filter → everything, except products brought in from the product
-    // library: those only show on a site whose set was turned on.
-    query = query.not("tags", "cs", `{${LIBRARY_TAG}}`)
-  }
-
-  const { data, error } = await query
+    if (enabledCategories.length > 0 && importTags.length > 0) {
+      query = query.or(
+        `and(import_tag.is.null,category.in.(${enabledCategories.join(",")})),import_tag.in.(${importTags.join(",")})`
+      )
+    } else if (enabledCategories.length > 0) {
+      query = query.is("import_tag", null).in("category", enabledCategories)
+    } else if (importTags.length > 0) {
+      // All built-in + matching import tags
+      query = query.or(`import_tag.is.null,import_tag.in.(${importTags.join(",")})`)
+    } else {
+      // No filter → everything, except products brought in from the product
+      // library: those only show on a site whose set was turned on.
+      query = query.not("tags", "cs", `{${LIBRARY_TAG}}`)
+    }
+    return query.range(from, to)
+  })
   if (error) {
-    console.error("getProducts failed:", error.message)
+    console.error("getProducts failed:", error)
     return []
   }
 
@@ -101,29 +126,31 @@ export async function getCategories(opts: {
   const { enabledCategories = [], importTags = [] } = opts
 
   // Get the distinct category slugs from the product query first
-  let productQuery = adminClient()
-    .from("products")
-    .select("category")
+  const { data: productRows, error: productErr } = await readAll<{ category: string }>((from, to) => {
+    let productQuery = adminClient()
+      .from("products")
+      .select("category")
+      .order("slug")
 
-  if (enabledCategories.length > 0 && importTags.length > 0) {
-    productQuery = productQuery.or(
-      `and(import_tag.is.null,category.in.(${enabledCategories.join(",")})),import_tag.in.(${importTags.join(",")})`
-    )
-  } else if (enabledCategories.length > 0) {
-    productQuery = productQuery.is("import_tag", null).in("category", enabledCategories)
-  } else if (importTags.length > 0) {
-    productQuery = productQuery.or(`import_tag.is.null,import_tag.in.(${importTags.join(",")})`)
-  } else {
-    productQuery = productQuery.not("tags", "cs", `{${LIBRARY_TAG}}`)
-  }
-
-  const { data: productRows, error: productErr } = await productQuery
+    if (enabledCategories.length > 0 && importTags.length > 0) {
+      productQuery = productQuery.or(
+        `and(import_tag.is.null,category.in.(${enabledCategories.join(",")})),import_tag.in.(${importTags.join(",")})`
+      )
+    } else if (enabledCategories.length > 0) {
+      productQuery = productQuery.is("import_tag", null).in("category", enabledCategories)
+    } else if (importTags.length > 0) {
+      productQuery = productQuery.or(`import_tag.is.null,import_tag.in.(${importTags.join(",")})`)
+    } else {
+      productQuery = productQuery.not("tags", "cs", `{${LIBRARY_TAG}}`)
+    }
+    return productQuery.range(from, to)
+  })
   if (productErr) {
-    console.error("getCategories (products) failed:", productErr.message)
+    console.error("getCategories (products) failed:", productErr)
     return []
   }
 
-  const slugSet = new Set((productRows ?? []).map((r: any) => r.category as string))
+  const slugSet = new Set(productRows.map((r) => r.category))
   if (slugSet.size === 0) {
     // Fall back: return all categories from DB
     const { data, error } = await adminClient()
@@ -161,16 +188,20 @@ export async function getAllCategories(): Promise<BankCategory[]> {
 
 /** All products (for the master edit form overrides panel). */
 export async function getAllProducts(): Promise<DbProduct[]> {
-  const { data, error } = await adminClient()
-    .from("products")
-    .select("*")
-    .order("category")
-    .order("name")
+  const { data, error } = await readAll<ProductRow>((from, to) =>
+    adminClient()
+      .from("products")
+      .select("*")
+      .order("category")
+      .order("name")
+      .order("slug")
+      .range(from, to),
+  )
   if (error) {
-    console.error("getAllProducts failed:", error.message)
+    console.error("getAllProducts failed:", error)
     return []
   }
-  return (data ?? []).map((r) => ({ ...dbRowToProduct(r), import_tag: r.import_tag ?? null }))
+  return data.map((r) => ({ ...dbRowToProduct(r), import_tag: r.import_tag ?? null }))
 }
 
 // ─────────────────────────────────────────────────────────────
