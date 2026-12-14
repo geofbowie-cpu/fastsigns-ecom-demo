@@ -204,9 +204,28 @@ For example: `https://fastsigns-demos.vercel.app/reddy-ice`
 
 ## 6. Importing products
 
-`Master → Import products`. Upload a CSV of product rows. Tag the
-import batch so you can later toggle it on/off per campaign in the
-"Imported product sets" section of the edit screen.
+`Master → Import` has two tabs.
+
+**Product library.** Search Catalog Studio's product library: every
+finished RUKH product, plus the products marketing has approved that have
+no SKU yet. Tick the ones you want, choose where they go, and press Add.
+
+- **One site** puts them on that site only, straight away. A site's edit
+  screen has an "Add from the product library" link under Custom products
+  that opens this tab with the site already chosen.
+- **A shared set** is for several sites: name the set, then turn it on for
+  each site under "Imported product sets" in its edit screen.
+
+Each product comes in with its name, size, category and photo. The
+library has no prices, so a product shows without one until you type it
+under `Master → Products`. Adding the same product again refreshes its
+name, size and photo from the library and keeps the price and description
+you typed. A product marked "Only for Walmart" (or another customer) is
+that customer's in Catalog Studio: add it to that customer's site only.
+
+**CSV upload.** Upload a CSV of product rows. Tag the import batch so you
+can later toggle it on/off per campaign in the "Imported product sets"
+section of the edit screen.
 
 ---
 

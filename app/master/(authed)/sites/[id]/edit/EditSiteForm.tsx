@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useRef } from "react"
+import Link from "next/link"
 import { createPortal } from "react-dom"
 import { useRouter } from "next/navigation"
 import { type BankCategory, type ProductOverrides, type LogoPlacementSpec } from "@/lib/product-bank"
@@ -650,6 +651,12 @@ export default function EditSiteForm({
         title="Custom products"
         hint={`Site-specific products tagged "${siteImportTag}" — visible only on this site.`}
       >
+        <p className="text-xs text-gray-500 mb-3">
+          <Link href={`/master/import?site=${tenant.slug}`} className="font-semibold text-blue-600 hover:underline">
+            Add from the product library →
+          </Link>{" "}
+          Pick RUKH products, or approved ones with no SKU yet, for this site. Save your changes here first.
+        </p>
         <SiteProductsManager
           siteImportTag={siteImportTag}
           categories={localCategories}

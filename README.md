@@ -97,6 +97,9 @@ configured as a proper project domain (not just an alias).
 | `EMAIL_FROM`                    | `noreply@rfq.ely.fastsigns.com` (verified) |
 | `PO_NOTIFY_EMAIL`               | BCC audit copy of every purchase order     |
 | `UNSPLASH_ACCESS_KEY`           | Hero image picker (optional)               |
+| `STUDIO_URL`                    | Catalog Studio, for Import → Product library |
+| `STUDIO_EMAIL`                  | The Studio account the library is read as  |
+| `STUDIO_PASSWORD`               | Its password (server-only)                 |
 
 ## See also
 
